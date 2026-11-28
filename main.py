@@ -1,0 +1,317 @@
+"""CLI and automation runner for the Crypto Signal Bot."""
+
+import argparse
+import asyncio
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+from typing import Dict, Optional
+
+import aiohttp
+from tabulate import tabulate
+
+from backtester import BacktestResult, rank_strategies
+from config import BEST_STRATEGIES_PATH, BotConfig, STATE_PATH, load_config
+from data_fetcher import currency_prefix, fetch_candles, fetch_live_price, format_symbol_label
+from strategies import IndicatorContext, evaluate_strategy
+from telegram_bot import format_price_summary_message, format_signal_message, send_telegram_message
+
+
+def _load_json(path: Path) -> dict:
+    if not path.exists():
+        return {}
+    with path.open("r", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def _save_json(path: Path, data: dict) -> None:
+    with path.open("w", encoding="utf-8") as handle:
+        json.dump(data, handle, indent=2)
+
+
+async def run_backtest_all(cfg: BotConfig) -> Dict[str, dict]:
+    """Backtest all strategies for every configured symbol and timeframe."""
+    best_map: Dict[str, dict] = {}
+    table_rows = []
+
+    async with aiohttp.ClientSession() as session:
+        for symbol in cfg.symbols:
+            for tf in cfg.timeframes:
+                key = f"{symbol}_{tf}"
+                try:
+                    candles = await fetch_candles(session, symbol, tf, cfg.history_limit)
+                except Exception as exc:
+                    print(f"[ERROR] {key}: {exc}")
+                    continue
+
+                ranked = rank_strategies(
+                    symbol=symbol,
+                    timeframe=tf,
+                    candles=candles,
+                    min_trades=cfg.min_trades_for_ranking,
+                    sl_mult=cfg.atr_sl_multiplier,
+                    tp_mult=cfg.atr_tp_multiplier,
+                    fee_rate=cfg.fee_rate,
+                )
+                winner: BacktestResult = ranked[0]
+                best_map[key] = winner.to_dict()
+
+                for idx, res in enumerate(ranked):
+                    tag = "★ BEST" if idx == 0 else ""
+                    table_rows.append(
+                        [
+                            res.symbol,
+                            res.timeframe,
+                            res.strategy,
+                            res.total_trades,
+                            f"{res.win_rate:.1f}%",
+                            f"{res.profit_factor:.2f}",
+                            f"{res.net_return_pct:+.2f}%",
+                            f"{res.max_drawdown_pct:.2f}%",
+                            tag,
+                        ]
+                    )
+
+    if table_rows:
+        headers = [
+            "Symbol",
+            "TF",
+            "Strategy",
+            "Trades",
+            "Win Rate",
+            "Profit Factor",
+            "Net Return",
+            "Max DD",
+            "Pick",
+        ]
+        print("\n=== BACKTEST RESULTS (RANKED BY WIN RATE) ===")
+        print(tabulate(table_rows, headers=headers, tablefmt="github"))
+        _save_json(
+            BEST_STRATEGIES_PATH,
+            {
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+                "best": best_map,
+            },
+        )
+        print(f"\nSaved best strategies to {BEST_STRATEGIES_PATH.name}")
+    else:
+        print("No backtest results generated.")
+
+    return best_map
+
+
+async def scan_once(cfg: BotConfig, send_alerts: bool = True) -> None:
+    """Scan latest closed candles using the highest win-rate strategy per pair."""
+    best_data = _load_json(BEST_STRATEGIES_PATH)
+    best_map = best_data.get("best", {})
+    missing = any(f"{s}_{tf}" not in best_map for s in cfg.symbols for tf in cfg.timeframes)
+    if not best_map or missing:
+        print("Running backtest to update best strategies...")
+        best_map = await run_backtest_all(cfg)
+
+    state = _load_json(STATE_PATH)
+    scan_rows = []
+
+    async with aiohttp.ClientSession() as session:
+        for symbol in cfg.symbols:
+            for tf in cfg.timeframes:
+                key = f"{symbol}_{tf}"
+                meta: Optional[dict] = best_map.get(key)
+                if not meta:
+                    continue
+
+                try:
+                    candles = await fetch_candles(session, symbol, tf, 260)
+                except Exception as exc:
+                    print(f"[ERROR] {key}: {exc}")
+                    continue
+
+                if len(candles) < 210:
+                    print(f"[WARN] {key}: insufficient candles ({len(candles)})")
+                    continue
+
+                # Evaluate the latest CLOSED candle (len - 2)
+                closed_idx = len(candles) - 2
+                closed_candle = candles[closed_idx]
+                ctx = IndicatorContext(candles)
+                sig = evaluate_strategy(meta["strategy"], ctx, closed_idx)
+
+                price = closed_candle.close
+                atr_val = sig.atr_val or (price * 0.02)
+                if sig.action == "BUY":
+                    sl = price - cfg.atr_sl_multiplier * atr_val
+                    tp = price + cfg.atr_tp_multiplier * atr_val
+                elif sig.action == "SELL":
+                    sl = price + cfg.atr_sl_multiplier * atr_val
+                    tp = price - cfg.atr_tp_multiplier * atr_val
+                else:
+                    sl = 0.0
+                    tp = 0.0
+
+                cur = currency_prefix(symbol)
+                scan_rows.append(
+                    [
+                        format_symbol_label(symbol),
+                        tf,
+                        meta["strategy"],
+                        f"{meta['win_rate']:.1f}%",
+                        f"{cur}{price:,.4f}" if price < 100 else f"{cur}{price:,.2f}",
+                        f"{sig.rsi_val:.1f}" if sig.rsi_val is not None else "-",
+                        sig.action,
+                    ]
+                )
+
+                if sig.action in ("BUY", "SELL"):
+                    last_sent = state.get(key)
+                    if last_sent == closed_candle.open_time_ms:
+                        print(f"[INFO] {key} {sig.action} already alerted for this candle.")
+                        continue
+
+                    print(f"\n[SIGNAL] {key}: {sig.action} @ {price} | {sig.reason}")
+                    if send_alerts and cfg.has_telegram_credentials():
+                        msg = format_signal_message(
+                            symbol=symbol,
+                            timeframe=tf,
+                            action=sig.action,
+                            price=price,
+                            stop_loss=sl,
+                            take_profit=tp,
+                            strategy=meta["strategy"],
+                            win_rate=meta["win_rate"],
+                            profit_factor=meta["profit_factor"],
+                            total_trades=meta["total_trades"],
+                            reason=sig.reason,
+                            candle_time_ms=closed_candle.open_time_ms,
+                        )
+                        try:
+                            await send_telegram_message(
+                                session, cfg.telegram_bot_token, cfg.telegram_chat_id, msg
+                            )
+                            state[key] = closed_candle.open_time_ms
+                            _save_json(STATE_PATH, state)
+                            print(f"[TELEGRAM] Sent {sig.action} alert for {key}")
+                        except Exception as exc:
+                            print(f"[TELEGRAM ERROR] {key}: {exc}")
+                    elif send_alerts:
+                        print("[WARN] Telegram not configured in config.json; skipping alert.")
+
+    if scan_rows:
+        print("\n=== LIVE MARKET SCAN ===")
+        print(
+            tabulate(
+                scan_rows,
+                headers=["Symbol", "TF", "Strategy", "Win Rate", "Close", "RSI", "Signal"],
+                tablefmt="github",
+            )
+        )
+
+
+async def watch_loop(cfg: BotConfig) -> None:
+    """Continuously scan on interval and refresh backtests every 24 hours."""
+    last_backtest_ts = 0.0
+    print(f"Starting watch mode (interval={cfg.check_interval_seconds}s)...")
+    while True:
+        now = asyncio.get_running_loop().time()
+        if last_backtest_ts == 0.0 or (now - last_backtest_ts) >= 86400:
+            await run_backtest_all(cfg)
+            last_backtest_ts = now
+        await scan_once(cfg, send_alerts=True)
+        print(f"\nSleeping {cfg.check_interval_seconds}s until next scan...")
+        await asyncio.sleep(cfg.check_interval_seconds)
+
+
+async def send_price_summary(cfg: BotConfig, title: str) -> None:
+    """Fetch live prices for all configured symbols and send summary to Telegram."""
+    items = []
+    async with aiohttp.ClientSession() as session:
+        for symbol in cfg.symbols:
+            try:
+                price, chg_pct = await fetch_live_price(session, symbol)
+                items.append((symbol, price, chg_pct))
+                cur = currency_prefix(symbol)
+                print(f"{format_symbol_label(symbol)}: {cur}{price:,.2f} ({chg_pct:+.2f}%)")
+            except Exception as exc:
+                print(f"[ERROR] live price {symbol}: {exc}")
+
+        if not items:
+            print("No live prices fetched.")
+            return
+
+        if cfg.has_telegram_credentials():
+            msg = format_price_summary_message(items, title=title)
+            ok = await send_telegram_message(
+                session, cfg.telegram_bot_token, cfg.telegram_chat_id, msg
+            )
+            print("Price summary sent to Telegram!" if ok else "Failed to send price summary.")
+        else:
+            print("[WARN] Telegram not configured; skipping Telegram send.")
+
+
+async def test_telegram(cfg: BotConfig) -> None:
+    """Send a test message to verify Telegram bot credentials."""
+    if not cfg.has_telegram_credentials():
+        print("Error: Please set telegram_bot_token and telegram_chat_id in config.json first.")
+        return
+    async with aiohttp.ClientSession() as session:
+        ok = await send_telegram_message(
+            session,
+            cfg.telegram_bot_token,
+            cfg.telegram_chat_id,
+            "✅ <b>Crypto Signal Bot</b> is connected and ready to send Buy/Sell alerts!",
+        )
+        print("Telegram test message sent successfully!" if ok else "Telegram test failed.")
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Crypto Swing Signal Bot with Auto-Backtesting")
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument(
+        "--backtest",
+        action="store_true",
+        help="Backtest all strategies and save the highest win-rate strategy per coin/timeframe",
+    )
+    group.add_argument(
+        "--scan",
+        action="store_true",
+        help="Run a one-time scan on the latest closed candles and send Telegram alerts",
+    )
+    group.add_argument(
+        "--watch",
+        action="store_true",
+        help="Run continuously in the background, scanning every check_interval_seconds",
+    )
+    group.add_argument(
+        "--price-summary",
+        action="store_true",
+        help="Fetch current live prices (including NIFTY 50) and send summary to Telegram",
+    )
+    group.add_argument(
+        "--test-telegram",
+        action="store_true",
+        help="Send a test message to verify Telegram bot configuration",
+    )
+    parser.add_argument(
+        "--title",
+        default="📊 Live Market Price Update",
+        help="Custom title for --price-summary Telegram message",
+    )
+    return parser.parse_args()
+
+
+def main() -> None:
+    args = parse_args()
+    cfg = load_config()
+    if args.backtest:
+        asyncio.run(run_backtest_all(cfg))
+    elif args.scan:
+        asyncio.run(scan_once(cfg, send_alerts=True))
+    elif args.watch:
+        asyncio.run(watch_loop(cfg))
+    elif args.price_summary:
+        asyncio.run(send_price_summary(cfg, title=args.title))
+    elif args.test_telegram:
+        asyncio.run(test_telegram(cfg))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,56 @@
+name: Market Signal Scanner
+
+on:
+  schedule:
+    # Scan every 30 minutes (24/7)
+    - cron: "*/30 * * * *"
+    # India Market Open (9:15 AM IST = 03:45 AM UTC, Mon-Fri)
+    - cron: "45 3 * * 1-5"
+  workflow_dispatch:
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install aiohttp tabulate
+
+      - name: Restore bot state cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            state.json
+            best_strategies.json
+          key: bot-state-${{ github.run_id }}
+          restore-keys: |
+            bot-state-
+
+      - name: Send India Market Open Price Summary (9:15 AM IST)
+        if: github.event.schedule == '45 3 * * 1-5' || github.event_name == 'workflow_dispatch'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python3 main.py --price-summary --title "🇮🇳 India Market Open (9:15 AM IST)"
+
+      - name: Run Signal Scan
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python3 main.py --scan
+
+      - name: Save bot state cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            state.json
+            best_strategies.json
+          key: bot-state-${{ github.run_id }}

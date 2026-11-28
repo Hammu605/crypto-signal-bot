@@ -1,0 +1,149 @@
+{
+  "updated_at": "2026-11-28T03:49:10.117264+00:00",
+  "best": {
+    "BTCUSDT_4h": {
+      "symbol": "BTCUSDT",
+      "timeframe": "4h",
+      "strategy": "Bollinger_RSI_Reversion",
+      "total_trades": 14,
+      "wins": 8,
+      "losses": 6,
+      "win_rate": 57.14,
+      "profit_factor": 1.76,
+      "net_return_pct": 10.17,
+      "max_drawdown_pct": 7.54
+    },
+    "BTCUSDT_1d": {
+      "symbol": "BTCUSDT",
+      "timeframe": "1d",
+      "strategy": "Bollinger_RSI_Reversion",
+      "total_trades": 13,
+      "wins": 6,
+      "losses": 7,
+      "win_rate": 46.15,
+      "profit_factor": 1.03,
+      "net_return_pct": -2.15,
+      "max_drawdown_pct": 16.01
+    },
+    "ETHUSDT_4h": {
+      "symbol": "ETHUSDT",
+      "timeframe": "4h",
+      "strategy": "MACD_EMA200",
+      "total_trades": 9,
+      "wins": 5,
+      "losses": 4,
+      "win_rate": 55.56,
+      "profit_factor": 2.0,
+      "net_return_pct": 11.7,
+      "max_drawdown_pct": 5.24
+    },
+    "ETHUSDT_1d": {
+      "symbol": "ETHUSDT",
+      "timeframe": "1d",
+      "strategy": "Triple_Trend_ADX",
+      "total_trades": 10,
+      "wins": 4,
+      "losses": 6,
+      "win_rate": 40.0,
+      "profit_factor": 1.11,
+      "net_return_pct": 0.47,
+      "max_drawdown_pct": 18.33
+    },
+    "SOLUSDT_4h": {
+      "symbol": "SOLUSDT",
+      "timeframe": "4h",
+      "strategy": "MACD_EMA200",
+      "total_trades": 12,
+      "wins": 6,
+      "losses": 6,
+      "win_rate": 50.0,
+      "profit_factor": 1.52,
+      "net_return_pct": 9.15,
+      "max_drawdown_pct": 9.75
+    },
+    "SOLUSDT_1d": {
+      "symbol": "SOLUSDT",
+      "timeframe": "1d",
+      "strategy": "Triple_Trend_ADX",
+      "total_trades": 8,
+      "wins": 5,
+      "losses": 3,
+      "win_rate": 62.5,
+      "profit_factor": 2.56,
+      "net_return_pct": 42.69,
+      "max_drawdown_pct": 11.03
+    },
+    "BNBUSDT_4h": {
+      "symbol": "BNBUSDT",
+      "timeframe": "4h",
+      "strategy": "Triple_Trend_ADX",
+      "total_trades": 11,
+      "wins": 7,
+      "losses": 4,
+      "win_rate": 63.64,
+      "profit_factor": 2.71,
+      "net_return_pct": 14.43,
+      "max_drawdown_pct": 3.36
+    },
+    "BNBUSDT_1d": {
+      "symbol": "BNBUSDT",
+      "timeframe": "1d",
+      "strategy": "Supertrend_RSI",
+      "total_trades": 10,
+      "wins": 4,
+      "losses": 6,
+      "win_rate": 40.0,
+      "profit_factor": 1.01,
+      "net_return_pct": -1.85,
+      "max_drawdown_pct": 18.78
+    },
+    "XRPUSDT_4h": {
+      "symbol": "XRPUSDT",
+      "timeframe": "4h",
+      "strategy": "MACD_EMA200",
+      "total_trades": 9,
+      "wins": 7,
+      "losses": 2,
+      "win_rate": 77.78,
+      "profit_factor": 4.69,
+      "net_return_pct": 27.35,
+      "max_drawdown_pct": 4.33
+    },
+    "XRPUSDT_1d": {
+      "symbol": "XRPUSDT",
+      "timeframe": "1d",
+      "strategy": "Bollinger_RSI_Reversion",
+      "total_trades": 10,
+      "wins": 3,
+      "losses": 7,
+      "win_rate": 30.0,
+      "profit_factor": 0.65,
+      "net_return_pct": -28.33,
+      "max_drawdown_pct": 31.38
+    },
+    "^NSEI_4h": {
+      "symbol": "^NSEI",
+      "timeframe": "4h",
+      "strategy": "Supertrend_RSI",
+      "total_trades": 16,
+      "wins": 8,
+      "losses": 8,
+      "win_rate": 50.0,
+      "profit_factor": 1.18,
+      "net_return_pct": 1.44,
+      "max_drawdown_pct": 2.49
+    },
+    "^NSEI_1d": {
+      "symbol": "^NSEI",
+      "timeframe": "1d",
+      "strategy": "Supertrend_RSI",
+      "total_trades": 16,
+      "wins": 9,
+      "losses": 7,
+      "win_rate": 56.25,
+      "profit_factor": 1.44,
+      "net_return_pct": 6.3,
+      "max_drawdown_pct": 5.48
+    }
+  }
+}
