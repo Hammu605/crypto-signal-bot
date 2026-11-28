@@ -24,6 +24,8 @@ class BotConfig:
     timeframes: List[str]
     history_limit: int = 500
     min_trades_for_ranking: int = 8
+    min_win_rate_to_alert: float = 50.0
+    min_profit_factor_to_alert: float = 1.2
     atr_sl_multiplier: float = 1.5
     atr_tp_multiplier: float = 2.5
     fee_rate: float = 0.001
@@ -54,6 +56,8 @@ def load_config(config_path: Path = DEFAULT_CONFIG_PATH) -> BotConfig:
         timeframes=raw.get("timeframes", ["4h", "1d"]),
         history_limit=int(raw.get("history_limit", 500)),
         min_trades_for_ranking=int(raw.get("min_trades_for_ranking", 8)),
+        min_win_rate_to_alert=float(raw.get("min_win_rate_to_alert", 50.0)),
+        min_profit_factor_to_alert=float(raw.get("min_profit_factor_to_alert", 1.2)),
         atr_sl_multiplier=float(raw.get("atr_sl_multiplier", 1.5)),
         atr_tp_multiplier=float(raw.get("atr_tp_multiplier", 2.5)),
         fee_rate=float(raw.get("fee_rate", 0.001)),

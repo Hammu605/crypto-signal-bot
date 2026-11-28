@@ -13,6 +13,15 @@ from tabulate import tabulate
 from backtester import BacktestResult, rank_strategies
 from config import BEST_STRATEGIES_PATH, BotConfig, STATE_PATH, load_config
 from data_fetcher import currency_prefix, fetch_candles, fetch_live_price, format_symbol_label
+from paper_trader import (
+    check_open_trade_exit,
+    format_paper_close_message,
+    format_paper_status_message,
+    load_paper_state,
+    open_paper_trade,
+    save_paper_state,
+    summarize_paper_performance,
+)
 from strategies import IndicatorContext, evaluate_strategy
 from telegram_bot import format_price_summary_message, format_signal_message, send_telegram_message
 
@@ -110,6 +119,7 @@ async def scan_once(cfg: BotConfig, send_alerts: bool = True) -> None:
         best_map = await run_backtest_all(cfg)
 
     state = _load_json(STATE_PATH)
+    paper_state = load_paper_state()
     scan_rows = []
 
     async with aiohttp.ClientSession() as session:
@@ -133,6 +143,29 @@ async def scan_once(cfg: BotConfig, send_alerts: bool = True) -> None:
                 # Evaluate the latest CLOSED candle (len - 2)
                 closed_idx = len(candles) - 2
                 closed_candle = candles[closed_idx]
+
+                # 1) Check if an open paper trade hit TP or SL on this closed candle
+                closed_paper = check_open_trade_exit(
+                    paper_state, key, closed_candle, fee_rate=cfg.fee_rate
+                )
+                if closed_paper is not None:
+                    save_paper_state(paper_state)
+                    summary = summarize_paper_performance(paper_state)
+                    print(
+                        f"[PAPER CLOSED] {key} {closed_paper['outcome']} "
+                        f"({closed_paper['pnl_pct']:+.2f}%)"
+                    )
+                    if send_alerts and cfg.has_telegram_credentials():
+                        try:
+                            await send_telegram_message(
+                                session,
+                                cfg.telegram_bot_token,
+                                cfg.telegram_chat_id,
+                                format_paper_close_message(closed_paper, summary),
+                            )
+                        except Exception as exc:
+                            print(f"[TELEGRAM ERROR] paper close {key}: {exc}")
+
                 ctx = IndicatorContext(candles)
                 sig = evaluate_strategy(meta["strategy"], ctx, closed_idx)
 
@@ -162,10 +195,36 @@ async def scan_once(cfg: BotConfig, send_alerts: bool = True) -> None:
                 )
 
                 if sig.action in ("BUY", "SELL"):
+                    if (
+                        meta["win_rate"] < cfg.min_win_rate_to_alert
+                        or meta["profit_factor"] < cfg.min_profit_factor_to_alert
+                    ):
+                        print(
+                            f"[SKIP] {key} {sig.action} filtered out "
+                            f"(Win Rate {meta['win_rate']:.1f}% < {cfg.min_win_rate_to_alert:.1f}% "
+                            f"or PF {meta['profit_factor']:.2f} < {cfg.min_profit_factor_to_alert:.2f})"
+                        )
+                        continue
+
                     last_sent = state.get(key)
                     if last_sent == closed_candle.open_time_ms:
                         print(f"[INFO] {key} {sig.action} already alerted for this candle.")
                         continue
+
+                    opened = open_paper_trade(
+                        state=paper_state,
+                        key=key,
+                        symbol=symbol,
+                        timeframe=tf,
+                        side=sig.action,
+                        strategy=meta["strategy"],
+                        entry_price=price,
+                        stop_loss=sl,
+                        take_profit=tp,
+                        candle_time_ms=closed_candle.open_time_ms,
+                    )
+                    if opened is not None:
+                        save_paper_state(paper_state)
 
                     print(f"\n[SIGNAL] {key}: {sig.action} @ {price} | {sig.reason}")
                     if send_alerts and cfg.has_telegram_credentials():
@@ -247,6 +306,19 @@ async def send_price_summary(cfg: BotConfig, title: str) -> None:
             print("[WARN] Telegram not configured; skipping Telegram send.")
 
 
+async def show_paper_status(cfg: BotConfig) -> None:
+    """Print and send current paper trading portfolio status to Telegram."""
+    paper_state = load_paper_state()
+    msg = format_paper_status_message(paper_state)
+    print(msg.replace("<b>", "").replace("</b>", "").replace("<code>", "").replace("</code>", ""))
+    if cfg.has_telegram_credentials():
+        async with aiohttp.ClientSession() as session:
+            await send_telegram_message(
+                session, cfg.telegram_bot_token, cfg.telegram_chat_id, msg
+            )
+            print("Paper trading status sent to Telegram!")
+
+
 async def test_telegram(cfg: BotConfig) -> None:
     """Send a test message to verify Telegram bot credentials."""
     if not cfg.has_telegram_credentials():
@@ -286,6 +358,11 @@ def parse_args() -> argparse.Namespace:
         help="Fetch current live prices (including NIFTY 50) and send summary to Telegram",
     )
     group.add_argument(
+        "--paper-status",
+        action="store_true",
+        help="Show and send current paper trading portfolio status to Telegram",
+    )
+    group.add_argument(
         "--test-telegram",
         action="store_true",
         help="Send a test message to verify Telegram bot configuration",
@@ -309,6 +386,8 @@ def main() -> None:
         asyncio.run(watch_loop(cfg))
     elif args.price_summary:
         asyncio.run(send_price_summary(cfg, title=args.title))
+    elif args.paper_status:
+        asyncio.run(show_paper_status(cfg))
     elif args.test_telegram:
         asyncio.run(test_telegram(cfg))
 

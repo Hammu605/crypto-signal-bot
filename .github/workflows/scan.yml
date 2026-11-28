@@ -2,8 +2,8 @@ name: Market Signal Scanner
 
 on:
   schedule:
-    # Scan every 30 minutes (24/7)
-    - cron: "*/30 * * * *"
+    # Scan every 15 minutes (24/7)
+    - cron: "*/15 * * * *"
     # India Market Open (9:15 AM IST = 03:45 AM UTC, Mon-Fri)
     - cron: "45 3 * * 1-5"
   workflow_dispatch:
@@ -29,12 +29,13 @@ jobs:
           path: |
             state.json
             best_strategies.json
+            paper_trades.json
           key: bot-state-${{ github.run_id }}
           restore-keys: |
             bot-state-
 
       - name: Send India Market Open Price Summary (9:15 AM IST)
-        if: github.event.schedule == '45 3 * * 1-5' || github.event_name == 'workflow_dispatch'
+        if: github.event.schedule == '45 3 * * 1-5'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -53,4 +54,5 @@ jobs:
           path: |
             state.json
             best_strategies.json
+            paper_trades.json
           key: bot-state-${{ github.run_id }}
