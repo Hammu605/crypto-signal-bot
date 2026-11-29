@@ -4,8 +4,10 @@ on:
   schedule:
     # Scan every 30 minutes (24/7) - stays under GitHub's 2,000 free min/month
     - cron: "*/30 * * * *"
-    # India Market Open (9:15 AM IST = 03:45 AM UTC, Mon-Fri)
-    - cron: "45 3 * * 1-5"
+    # 3x Daily Digest (IST): 9:15 AM, 3:45 PM, 9:45 PM
+    - cron: "45 3 * * *"
+    - cron: "15 10 * * *"
+    - cron: "15 16 * * *"
   workflow_dispatch:
 
 jobs:
@@ -34,12 +36,26 @@ jobs:
           restore-keys: |
             bot-state-
 
-      - name: Send India Market Open Price Summary (9:15 AM IST)
-        if: github.event.schedule == '45 3 * * 1-5'
+      - name: Send Morning Market Update (9:15 AM IST)
+        if: github.event.schedule == '45 3 * * *'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python3 main.py --price-summary --title "🇮🇳 India Market Open (9:15 AM IST)"
+        run: python3 main.py --price-summary --title "🌅 Morning Market Update (9:15 AM IST)"
+
+      - name: Send Afternoon Market Update (3:45 PM IST)
+        if: github.event.schedule == '15 10 * * *'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python3 main.py --price-summary --title "☀️ Afternoon Market Update (3:45 PM IST)"
+
+      - name: Send Night Market Update (9:45 PM IST)
+        if: github.event.schedule == '15 16 * * *'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python3 main.py --price-summary --title "🌙 Night Market Update (9:45 PM IST)"
 
       - name: Run Signal Scan
         env:

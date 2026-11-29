@@ -54,19 +54,27 @@ def format_signal_message(
 
 
 def format_price_summary_message(
-    items: List[Tuple[str, float, float]],
-    title: str = "📊 Live Market Price Update",
+    items: List[Tuple[str, float, float, str]],
+    paper_summary: dict,
+    title: str = "📊 Market Update & Key Levels",
 ) -> str:
-    """Build an HTML-formatted live price summary for Telegram."""
+    """Build an HTML-formatted live price, RSI mood, and paper-trading summary."""
     lines = [f"<b>{html.escape(title)}</b>\n"]
-    for symbol, price, chg_pct in items:
+    for symbol, price, chg_pct, mood in items:
         cur = currency_prefix(symbol)
         label = format_symbol_label(symbol)
         arrow = "🟢" if chg_pct >= 0 else "🔴"
         lines.append(
-            f"{arrow} <b>{html.escape(label)}:</b> <code>{cur}{_fmt_price(price)}</code> ({chg_pct:+.2f}%)"
+            f"{arrow} <b>{html.escape(label)}:</b> <code>{cur}{_fmt_price(price)}</code> ({chg_pct:+.2f}%) | {html.escape(mood)}"
         )
-    lines.append("\n<i>Updated via automated market scanner.</i>")
+
+    lines.append(
+        "\n💼 <b>Paper Wallet:</b> "
+        f"<code>${paper_summary['usd_balance']:,.2f}</code> | "
+        f"<code>₹{paper_summary['inr_balance']:,.2f}</code> "
+        f"(Open: {paper_summary['open_count']}, Win Rate: {paper_summary['win_rate']:.1f}%)"
+    )
+    lines.append("<i>Signals only fire on 55%+ win-rate setups.</i>")
     return "\n".join(lines)
 
 

@@ -280,15 +280,36 @@ async def watch_loop(cfg: BotConfig) -> None:
 
 
 async def send_price_summary(cfg: BotConfig, title: str) -> None:
-    """Fetch live prices for all configured symbols and send summary to Telegram."""
+    """Fetch live prices, RSI mood, and paper wallet summary and send to Telegram."""
     items = []
+    paper_summary = summarize_paper_performance(load_paper_state())
     async with aiohttp.ClientSession() as session:
         for symbol in cfg.symbols:
             try:
                 price, chg_pct = await fetch_live_price(session, symbol)
-                items.append((symbol, price, chg_pct))
+                mood = "RSI -"
+                try:
+                    candles = await fetch_candles(session, symbol, "4h", 60)
+                    if len(candles) >= 20:
+                        ctx = IndicatorContext(candles)
+                        r = ctx.rsi14[-2] if len(candles) >= 2 else ctx.rsi14[-1]
+                        if r is not None:
+                            if r <= 35:
+                                mood = f"RSI {r:.0f} (Oversold 🔥)"
+                            elif r >= 68:
+                                mood = f"RSI {r:.0f} (Overbought ⚠️)"
+                            elif r >= 55:
+                                mood = f"RSI {r:.0f} (Bullish)"
+                            else:
+                                mood = f"RSI {r:.0f} (Neutral)"
+                except Exception:
+                    pass
+
+                items.append((symbol, price, chg_pct, mood))
                 cur = currency_prefix(symbol)
-                print(f"{format_symbol_label(symbol)}: {cur}{price:,.2f} ({chg_pct:+.2f}%)")
+                print(
+                    f"{format_symbol_label(symbol)}: {cur}{price:,.2f} ({chg_pct:+.2f}%) | {mood}"
+                )
             except Exception as exc:
                 print(f"[ERROR] live price {symbol}: {exc}")
 
@@ -297,7 +318,7 @@ async def send_price_summary(cfg: BotConfig, title: str) -> None:
             return
 
         if cfg.has_telegram_credentials():
-            msg = format_price_summary_message(items, title=title)
+            msg = format_price_summary_message(items, paper_summary=paper_summary, title=title)
             ok = await send_telegram_message(
                 session, cfg.telegram_bot_token, cfg.telegram_chat_id, msg
             )
