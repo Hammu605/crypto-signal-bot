@@ -2,7 +2,7 @@
 
 import argparse
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 from typing import Dict, Optional
@@ -264,6 +264,9 @@ async def scan_once(cfg: BotConfig, send_alerts: bool = True) -> None:
             )
         )
 
+    if send_alerts:
+        await maybe_send_scheduled_digest(cfg)
+
 
 async def watch_loop(cfg: BotConfig) -> None:
     """Continuously scan on interval and refresh backtests every 24 hours."""
@@ -325,6 +328,33 @@ async def send_price_summary(cfg: BotConfig, title: str) -> None:
             print("Price summary sent to Telegram!" if ok else "Failed to send price summary.")
         else:
             print("[WARN] Telegram not configured; skipping Telegram send.")
+
+
+_IST = timezone(timedelta(hours=5, minutes=30))
+_DIGEST_SLOTS = (
+    ("morning", 8 * 60, 12 * 60 + 30, "🌅 Morning Market Update (IST)"),
+    ("afternoon", 13 * 60 + 30, 17 * 60 + 30, "☀️ Afternoon Market Update (IST)"),
+    ("night", 19 * 60 + 30, 23 * 60 + 55, "🌙 Night Market Update (IST)"),
+)
+
+
+async def maybe_send_scheduled_digest(cfg: BotConfig) -> None:
+    """Send 3x daily IST digest once per time window even if cron is delayed."""
+    now_ist = datetime.now(_IST)
+    today_str = now_ist.strftime("%Y-%m-%d")
+    minutes_now = now_ist.hour * 60 + now_ist.minute
+
+    state = _load_json(STATE_PATH)
+    digest_state = state.setdefault("daily_digest", {})
+
+    for slot_name, start_min, end_min, title in _DIGEST_SLOTS:
+        if start_min <= minutes_now <= end_min:
+            if digest_state.get(slot_name) == today_str:
+                return
+            await send_price_summary(cfg, title=title)
+            digest_state[slot_name] = today_str
+            _save_json(STATE_PATH, state)
+            return
 
 
 async def show_paper_status(cfg: BotConfig) -> None:
