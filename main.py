@@ -109,12 +109,26 @@ async def run_backtest_all(cfg: BotConfig) -> Dict[str, dict]:
     return best_map
 
 
+def _is_backtest_stale(best_data: dict, refresh_hours: int) -> bool:
+    updated_str = best_data.get("updated_at")
+    if not updated_str:
+        return True
+    try:
+        updated_dt = datetime.fromisoformat(updated_str)
+        if updated_dt.tzinfo is None:
+            updated_dt = updated_dt.replace(tzinfo=timezone.utc)
+        age = datetime.now(timezone.utc) - updated_dt
+        return age >= timedelta(hours=refresh_hours)
+    except ValueError:
+        return True
+
+
 async def scan_once(cfg: BotConfig, send_alerts: bool = True) -> None:
     """Scan latest closed candles using the highest win-rate strategy per pair."""
     best_data = _load_json(BEST_STRATEGIES_PATH)
     best_map = best_data.get("best", {})
     missing = any(f"{s}_{tf}" not in best_map for s in cfg.symbols for tf in cfg.timeframes)
-    if not best_map or missing:
+    if not best_map or missing or _is_backtest_stale(best_data, cfg.backtest_refresh_hours):
         print("Running backtest to update best strategies...")
         best_map = await run_backtest_all(cfg)
 
@@ -144,10 +158,12 @@ async def scan_once(cfg: BotConfig, send_alerts: bool = True) -> None:
                 closed_idx = len(candles) - 2
                 closed_candle = candles[closed_idx]
 
-                # 1) Check if an open paper trade hit TP or SL on this closed candle
+                # 1) Check if an open paper trade hit TP, SL, or trailed to breakeven
+                prev_sl = (paper_state.get("open_trades", {}).get(key) or {}).get("stop_loss")
                 closed_paper = check_open_trade_exit(
                     paper_state, key, closed_candle, fee_rate=cfg.fee_rate
                 )
+                new_sl = (paper_state.get("open_trades", {}).get(key) or {}).get("stop_loss")
                 if closed_paper is not None:
                     save_paper_state(paper_state)
                     summary = summarize_paper_performance(paper_state)
@@ -165,6 +181,9 @@ async def scan_once(cfg: BotConfig, send_alerts: bool = True) -> None:
                             )
                         except Exception as exc:
                             print(f"[TELEGRAM ERROR] paper close {key}: {exc}")
+                elif new_sl != prev_sl:
+                    save_paper_state(paper_state)
+                    print(f"[PAPER BE] {key} SL moved to breakeven ({new_sl:.4f})")
 
                 ctx = IndicatorContext(candles)
                 sig = evaluate_strategy(meta["strategy"], ctx, closed_idx)
@@ -196,7 +215,8 @@ async def scan_once(cfg: BotConfig, send_alerts: bool = True) -> None:
 
                 if sig.action in ("BUY", "SELL"):
                     if (
-                        meta["win_rate"] < cfg.min_win_rate_to_alert
+                        meta["total_trades"] < cfg.min_trades_for_ranking
+                        or meta["win_rate"] < cfg.min_win_rate_to_alert
                         or meta["profit_factor"] < cfg.min_profit_factor_to_alert
                     ):
                         print(

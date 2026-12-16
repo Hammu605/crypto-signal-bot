@@ -3,12 +3,13 @@
   "telegram_chat_id": "YOUR_CHAT_ID",
   "symbols": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "^NSEI"],
   "timeframes": ["4h", "1d"],
-  "history_limit": 500,
-  "min_trades_for_ranking": 8,
-  "min_win_rate_to_alert": 55.0,
-  "min_profit_factor_to_alert": 1.2,
-  "atr_sl_multiplier": 1.5,
-  "atr_tp_multiplier": 2.5,
+  "history_limit": 1000,
+  "min_trades_for_ranking": 6,
+  "min_win_rate_to_alert": 52.0,
+  "min_profit_factor_to_alert": 1.25,
+  "atr_sl_multiplier": 2.0,
+  "atr_tp_multiplier": 3.2,
   "fee_rate": 0.001,
-  "check_interval_seconds": 900
+  "check_interval_seconds": 900,
+  "backtest_refresh_hours": 168
 }

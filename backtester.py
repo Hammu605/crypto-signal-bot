@@ -92,6 +92,18 @@ def backtest_strategy(
                 position = None
                 continue
 
+            # Move SL to breakeven (+fees) once trade reaches 50% of the way to TP
+            if side == "BUY":
+                mid_tp = entry + 0.5 * (tp - entry)
+                be_sl = entry * (1.0 + 2.5 * fee_rate)
+                if candle.high >= mid_tp and sl < be_sl:
+                    position["sl"] = be_sl
+            else:
+                mid_tp = entry - 0.5 * (entry - tp)
+                be_sl = entry * (1.0 - 2.5 * fee_rate)
+                if candle.low <= mid_tp and sl > be_sl:
+                    position["sl"] = be_sl
+
         if position is None:
             sig = evaluate_strategy(strategy_name, ctx, i)
             if sig.action in ("BUY", "SELL") and sig.atr_val and sig.atr_val > 0:
@@ -131,12 +143,12 @@ def rank_strategies(
     symbol: str,
     timeframe: str,
     candles: List[Candle],
-    min_trades: int = 8,
-    sl_mult: float = 1.5,
-    tp_mult: float = 2.5,
+    min_trades: int = 15,
+    sl_mult: float = 2.0,
+    tp_mult: float = 3.2,
     fee_rate: float = 0.001,
 ) -> List[BacktestResult]:
-    """Run all strategies and sort by Win Rate (meeting min_trades), then Profit Factor."""
+    """Run all strategies and rank by statistical validity, profitability, and win rate."""
     ctx = IndicatorContext(candles)
     results = [
         backtest_strategy(
@@ -155,8 +167,9 @@ def rank_strategies(
     results.sort(
         key=lambda r: (
             1 if r.total_trades >= min_trades else 0,
-            r.win_rate,
+            1 if (r.profit_factor >= 1.2 and r.net_return_pct > 0) else 0,
             r.profit_factor,
+            r.win_rate,
             r.net_return_pct,
         ),
         reverse=True,

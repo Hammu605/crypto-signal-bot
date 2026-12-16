@@ -94,6 +94,17 @@ def check_open_trade_exit(
             outcome = "TP_HIT"
 
     if exit_price is None:
+        # Trail SL to breakeven (+fees) once price reaches 50% of the way to TP
+        if side == "BUY":
+            mid_tp = entry + 0.5 * (tp - entry)
+            be_sl = entry * (1.0 + 2.5 * fee_rate)
+            if candle.high >= mid_tp and sl < be_sl:
+                trade_raw["stop_loss"] = be_sl
+        else:
+            mid_tp = entry - 0.5 * (entry - tp)
+            be_sl = entry * (1.0 - 2.5 * fee_rate)
+            if candle.low <= mid_tp and sl > be_sl:
+                trade_raw["stop_loss"] = be_sl
         return None
 
     raw_ret = (
