@@ -5,6 +5,15 @@ on:
     # Scan every 30 minutes (24/7); 3x daily IST digest uses time windows inside main.py
     - cron: "*/30 * * * *"
   workflow_dispatch:
+    inputs:
+      force_backtest:
+        description: "Force a fresh backtest before scanning"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
 
 jobs:
   scan:
@@ -28,9 +37,13 @@ jobs:
             state.json
             best_strategies.json
             paper_trades.json
-          key: bot-state-${{ github.run_id }}
+          key: bot-state-v2-${{ github.run_id }}
           restore-keys: |
-            bot-state-
+            bot-state-v2-
+
+      - name: Run Fresh Backtest (if requested)
+        if: github.event_name == 'workflow_dispatch' && inputs.force_backtest == 'true'
+        run: python3 main.py --backtest
 
       - name: Run Signal Scan & Scheduled Digest
         env:
@@ -46,4 +59,4 @@ jobs:
             state.json
             best_strategies.json
             paper_trades.json
-          key: bot-state-${{ github.run_id }}
+          key: bot-state-v2-${{ github.run_id }}
