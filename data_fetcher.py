@@ -135,33 +135,50 @@ async def _fetch_okx(
     if not bar:
         raise ValueError(f"Unsupported OKX timeframe: {timeframe}")
     url = "https://www.okx.com/api/v5/market/candles"
-    params = {
-        "instId": _to_okx_inst_id(symbol),
-        "bar": bar,
-        "limit": min(limit, 300),
-    }
-    async with session.get(url, params=params, timeout=aiohttp.ClientTimeout(total=15)) as resp:
-        if resp.status != 200:
-            raise RuntimeError(f"OKX HTTP {resp.status}")
-        payload = await resp.json()
-        if payload.get("code") != "0":
-            raise RuntimeError(f"OKX error: {payload.get('msg')}")
-        rows = payload["data"]
-        candles = []
-        for row in reversed(rows):
-            open_ms = int(row[0])
-            candles.append(
-                Candle(
-                    open_time_ms=open_ms,
-                    open=float(row[1]),
-                    high=float(row[2]),
-                    low=float(row[3]),
-                    close=float(row[4]),
-                    volume=float(row[5]),
-                    close_time_ms=open_ms,
+    inst_id = _to_okx_inst_id(symbol)
+    collected: List[Candle] = []
+    after_ms: str = ""
+
+    while len(collected) < limit:
+        batch_limit = min(limit - len(collected), 300)
+        params = {"instId": inst_id, "bar": bar, "limit": batch_limit}
+        if after_ms:
+            params["after"] = after_ms
+        async with session.get(url, params=params, timeout=aiohttp.ClientTimeout(total=15)) as resp:
+            if resp.status != 200:
+                raise RuntimeError(f"OKX HTTP {resp.status}")
+            payload = await resp.json()
+            if payload.get("code") != "0":
+                raise RuntimeError(f"OKX error: {payload.get('msg')}")
+            rows = payload.get("data") or []
+            if not rows:
+                break
+            for row in rows:
+                open_ms = int(row[0])
+                collected.append(
+                    Candle(
+                        open_time_ms=open_ms,
+                        open=float(row[1]),
+                        high=float(row[2]),
+                        low=float(row[3]),
+                        close=float(row[4]),
+                        volume=float(row[5]),
+                        close_time_ms=open_ms,
+                    )
                 )
-            )
-        return candles
+            oldest_ms = rows[-1][0]
+            if oldest_ms == after_ms or len(rows) < batch_limit:
+                break
+            after_ms = oldest_ms
+
+    # OKX returns newest-first; reverse and deduplicate by open_time_ms
+    seen = set()
+    chronological: List[Candle] = []
+    for c in reversed(collected):
+        if c.open_time_ms not in seen:
+            seen.add(c.open_time_ms)
+            chronological.append(c)
+    return chronological[-limit:]
 
 
 def _aggregate_to_4h(hourly: List[Candle]) -> List[Candle]:
